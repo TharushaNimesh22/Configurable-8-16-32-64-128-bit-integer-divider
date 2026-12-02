@@ -2462,22 +2462,279 @@ ModelSim transcript:
 
 ```
 # WIDTH=32 ARCH=5 : 2016 tests, 0 errors, latency=1 (max 14) cycles -> PASS
-```_Pending._
+```
 
 ### 64-bit division (`WIDTH = 64`)
 
-_Pending._
+#### Resources
+
+| Resource | Used | Available | Utilization |
+|---|---|---|---|
+| Total logic elements | 21,405 | 22,320 | **96 %** |
+| Total registers | 605 | – | – |
+| Total pins | 5 | 154 | 3 % |
+| Total virtual pins | 256 | – | – |
+| Total memory bits | 0 | 608,256 | 0 % |
+| Embedded multiplier 9-bit elements | **0** | 132 | 0 % |
+| Total PLLs | 0 | 4 | 0 % |
+
+Breakdown by entity (Fitter Resource Utilization by Entity):
+
+| Entity | Logic cells | Dedicated logic registers |
+|---|---|---|
+| `int_div_top` | 21,405 (0) | 605 (0) |
+| └ `div_newton_raphson:g_seq.g_nr.u_core` | 21,405 (4,254) | 605 (605) |
+| &nbsp;&nbsp;&nbsp;└ `mult_comb:u_mul` (shared 130 × 130 multiplier) | 17,222 | 0 |
+
+**Register count check.** The code has 601 register bits: `n_r`, `d_r`, `dn` (64 each), `s` (7), `x` (66), `t` (130), `qe` (66), `rem` (132), `it` (3), `state` (3), `busy` and `done` (2). The one-hot state encoding adds 4, giving **605**.
+
+At 96 % utilization, this is the largest divider configuration that fits the EP4CE22. The shared multiplier alone takes 77 % of the device's logic elements.
+
+#### Timing
+
+| Metric | Value |
+|---|---|
+| **Fmax** | **4.68 MHz** |
+| Restricted Fmax | 4.68 MHz (limited by the logic) |
+| Critical path delay (clock period at Fmax) | 213.724 ns |
+| Setup slack at the 5 ns target | −208.724 ns (target not met; expected, since the target is deliberately tight) |
+| Latency | **16 cycles (maximum)**; 1 cycle for divide by zero |
+| **Latency (ns)** | **16 × 213.724 = 3,419.6 ns** |
+| **Throughput** | **0.29 divisions/µs** (one division per 16 cycles, worst case) |
+
+#### Critical path
+
+| Item | Value |
+|---|---|
+| From | `div_newton_raphson:g_seq.g_nr.u_core\|state.S_ITA` (one-hot state register) |
+| To | `div_newton_raphson:g_seq.g_nr.u_core\|qe[20]` (quotient estimate) |
+| Data delay | 214.007 ns |
+| Clock skew | +0.288 ns |
+| Number of logic levels | **141** |
+
+Data-delay breakdown (Path #1, data arrival):
+
+| Component | Count | Delay | Share |
+|---|---|---|---|
+| Cell (logic) | 329 | 116.610 ns | 54 % |
+| IC (routing) | 328 | 97.198 ns | 45 % |
+| uTco (register clock-to-output) | 1 | 0.199 ns | < 1 % |
+
+All 10 slowest paths run from `state.S_ITA` to `qe[20]`, with data delays between 214.004 and 214.007 ns.
+
+**Interpretation.** This is the same multiply-and-store path as at the smaller widths: state register → operand multiplexer → shared multiplier (`mult_comb`, now 130 × 130 bits) → variable shifter → quotient estimate. The design fills 96 % of the device, yet the split between logic and routing stays at about 55 / 45. Routing congestion therefore does not visibly lengthen the path; it is dominated by the depth of the multiplier's adder chain.
+
+**Compared with 32-bit.**
+
+- **Clock period:** grew 1.96× (109.313 → 213.724 ns), and logic levels went from 76 to 141.
+- **Logic:** grew 3.32× (6,449 → 21,405 LEs). The multiplier alone grew 3.81× (4,518 → 17,222), close to the 4× expected from its square-law size. The multiplier is now 80 % of the design.
+- **Cycles:** grew only from 14 to 16.
+- **Delay per bit:** the clock period is still roughly proportional to WIDTH, at about 3.3 ns per bit.
+
+**Compared with the other dividers (64-bit).** Latency is 3,419.6 ns:
+
+| Divider | Latency (ns) | Newton–Raphson is slower by |
+|---|---|---|
+| Restoring | 425.4 | 8.0× |
+| Non-restoring | 448.3 | 7.6× |
+| Radix-4 | 271.5 | 12.6× |
+| Combinational array | did not compile (estimate ≈ 870) | ≈ 3.9× |
+| Pipelined array | 460.0 | 7.4× |
+
+It uses 91× the logic of the restoring divider (21,405 against 236 LEs) and has the lowest throughput of all dividers (0.29 divisions/µs).
+
+#### Functional simulation
+
+| Item | Value |
+|---|---|
+| Test type | 16 directed corner cases (including divide by zero) + 2,000 random input pairs |
+| Result | **PASS** |
+| Errors | 0 |
+| Measured latency | 16 cycles maximum (1 cycle for the first test, 0 ÷ 0) |
+| Simulated time | 298,535 ns |
+
+ModelSim transcript:
+
+```
+# WIDTH=64 ARCH=5 : 2016 tests, 0 errors, latency=1 (max 16) cycles -> PASS
+```
 
 ### 128-bit division (`WIDTH = 128`)
 
-_Pending._
+**Not compiled and not simulated.** At 128 bits the design cannot fit the EP4CE22. The shared multiplier grows to 258 × 258 bits, and it grows with the square of its width (×3.65 from 16 to 32 bits, ×3.81 from 32 to 64). Its size alone is estimated at about 67,800 LEs, three times the device's 22,320.
 
-### Summary across widths
+Estimates, extrapolated from the 8–64-bit results:
+
+| Metric | Estimate | Basis |
+|---|---|---|
+| Logic elements | ≈ 77,000 (≈ 345 % of the device) | multiplier ≈ 17,222 × (258 / 130)² ≈ 67,800; the rest ≈ 4,254 × 2.1 ≈ 9,000 |
+| Registers | ≈ 1,180 | the same register list as at 64 bits, with every width doubled |
+| Clock period | ≈ 422 ns (≈ 2.4 MHz) | T ≈ 4.9 + 3.26·W ns (fitted to the 32- and 64-bit results) |
+| Latency (cycles, max) | 18 | the measured pattern 2·log₂W + 4 (10, 12, 14, 16 at 8–64 bits) |
+| Latency (ns) | ≈ 7,600 | 18 × 422 |
+| Throughput | ≈ 0.13 divisions/µs | 2.4 MHz ÷ 18 |
+
+For comparison, the sequential restoring divider measured 1,362.9 ns using 471 LEs at 128 bits: about 5.6× faster with about 1/160 of the logic.
+
+### Summary: A6 Newton–Raphson divider
 
 | WIDTH | Logic elements | Registers | Memory bits | Emb. mult. | Fmax (MHz) | Latency (cycles, max) | Latency (ns) | Throughput (div/µs) | Critical path | Simulation |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 8 | 773 | 97 | 0 | 0 | 34.28 | 10 | 291.8 | 3.4 | `state.S_ITA` → `qe[0]` (operand mux → multiplier → shifter) | PASS (65,536 / 65,536) |
+| 8 | 773 | 97 | 0 | 0 | 34.28 | 10 | 291.8 | 3.43 | `state.S_ITA` → `qe[0]` (operand mux → multiplier → shifter) | PASS (exhaustive, 65,536) |
 | 16 | 2,100 | 170 | 0 | 0 | 17.50 | 12 | 685.9 | 1.46 | `state.S_ITA` → `qe[17]` (operand mux → multiplier → shifter) | PASS (2,016 / 2,016) |
 | 32 | 6,449 | 316 | 0 | 0 | 9.15 | 14 | 1,530.4 | 0.65 | `state.S_ITB` → `qe[1]` (operand mux → multiplier → shifter) | PASS (2,016 / 2,016) |
-| 64 | | | | | | | | | | |
-| 128 | | | | | | | | | | |
+| 64 | 21,405 (96 %) | 605 | 0 | 0 | 4.68 | 16 | 3,419.6 | 0.29 | `state.S_ITA` → `qe[20]` (operand mux → multiplier → shifter) | PASS (2,016 / 2,016) |
+| 128 | does not fit (est. ≈ 77,000, ≈ 345 %) | est. ≈ 1,180 | – | – | est. ≈ 2.4 | 18 (est.) | est. ≈ 7,600 | est. ≈ 0.13 | – | not run |
+
+**Observations**
+
+1. **The cycle count grows logarithmically, as the theory predicts.** The maximum latency is exactly 2·log₂W + 4 cycles (10, 12, 14, 16). Newton–Raphson doubles the number of correct bits in each iteration, so doubling WIDTH costs only one more iteration of two multiplications.
+2. **The clock period grows linearly with WIDTH**, at about 3.3–3.6 ns per bit (T ≈ 4.9 + 3.26·W ns). Every cycle goes through the shared combinational multiplier (`mult_comb`), which is a chain of adders, one row per multiplier bit. Logic levels grew 27 → 44 → 76 → 141.
+3. **Logic grows with the square of WIDTH**, driven by the multiplier. The multiplier's share of the design grows from 47 % at 8 bits to 59 %, 70 % and 80 % at 64 bits. The 64-bit version fills 96 % of the device, and 128 bits cannot fit.
+4. **Logarithmic cycles cannot make up for a linear clock period.** Latency ≈ (2·log₂W + 4) × 3.3·W, which grows faster than the sequential restoring divider's W × (2.40 + 0.064·W). Here, each restoring cycle is a single carry chain at about 0.064 ns per bit, about 50× cheaper per bit than one cycle through the multiplier. As a result, Newton–Raphson is the slowest divider at every width (7–14× behind the best) and the largest one except for the pipelined array.
+5. **Why the textbook advantage doesn't appear.** Newton–Raphson pays off when multiplication is fast: a carry-save or Wallace-tree multiplier with logarithmic depth, or hard DSP blocks. The project rules forbid `*`, so no embedded multipliers are used (0 / 132 at every width). The ripple-adder multiplier in `mult_comb` then makes every iteration as slow as a combinational array divide.
+6. **Ways to improve it** (not implemented):
+   - replace `mult_comb` with the Booth + Wallace multiplier from the multiplier project, which has logarithmic depth;
+   - pipeline the multiplier and let the state machine wait several cycles per multiplication;
+   - use a small ROM-based reciprocal seed, which saves an iteration.
+   Even so, on this device a sequential restoring or radix-4 divider remains the better choice at these widths.
+
+
+## Final comparison of divider architectures
+
+All results are for the Cyclone IV E EP4CE22F17C6 (DE0-Nano), Slow 1200mV 85C model, with a 5 ns timing target, virtual pins, no embedded multipliers and no `*` or `/` operators.
+
+**Metrics used**
+
+- **Latency (ns)** = worst-case cycles × clock period at Fmax.
+- **Throughput:** for the sequential designs (A1, A2, A3, A6), Fmax ÷ cycles per division. For the combinational and pipelined arrays (A4, A5), Fmax, since they accept a new division every cycle.
+- **Area × latency** = LEs × latency, in LE·µs. Lower is better: a combined measure of cost and speed.
+- **Throughput per LE** = throughput ÷ LEs, in divisions/µs per 1,000 LEs. Higher is better: how efficiently the logic is used.
+
+In each table, **bold** marks the best value in the column. "est." marks values extrapolated from the smaller widths, for configurations that did not compile or do not fit.
+
+### 8-bit
+
+| Architecture | LEs | Fmax (MHz) | Cycles | Latency (ns) | Throughput (div/µs) | Area × latency (LE·µs) | Throughput per LE (div/µs per kLE) |
+|---|---|---|---|---|---|---|---|
+| A1 Restoring (seq) | **35** | **343.64** | 9 | **26.2** | 38.18 | **0.92** | 1,091 |
+| A2 Non-restoring (seq) | 59 | 282.09 | 10 | 35.5 | 28.21 | 2.09 | 478 |
+| A3 Radix-4 (seq) | 89 | 211.69 | 6 | 28.3 | 35.28 | 2.52 | 396 |
+| A4 Combinational array | 145 | 53.20 | 2 | 37.6 | 53.20 | 5.45 | 367 |
+| A5 Pipelined array | 222 | 249.07 | 9 | 36.1 | **249.07** | 8.01 | **1,122** |
+| A6 Newton–Raphson | 773 | 34.28 | 10 | 291.8 | 3.43 | 225.6 | 4.4 |
+
+### 16-bit
+
+| Architecture | LEs | Fmax (MHz) | Cycles | Latency (ns) | Throughput (div/µs) | Area × latency (LE·µs) | Throughput per LE (div/µs per kLE) |
+|---|---|---|---|---|---|---|---|
+| A1 Restoring (seq) | **60** | **251.19** | 17 | 67.7 | 14.78 | **4.06** | 246 |
+| A2 Non-restoring (seq) | 101 | 237.76 | 18 | 75.7 | 13.21 | 7.65 | 131 |
+| A3 Radix-4 (seq) | 152 | 194.70 | 10 | **51.4** | 19.47 | 7.81 | 128 |
+| A4 Combinational array | 545 | 19.73 | 2 | 101.3 | 19.73 | 55.2 | 36 |
+| A5 Pipelined array | 843 | 226.50 | 17 | 75.1 | **226.50** | 63.3 | **269** |
+| A6 Newton–Raphson | 2,100 | 17.50 | 12 | 685.9 | 1.46 | 1,440 | 0.69 |
+
+### 32-bit
+
+| Architecture | LEs | Fmax (MHz) | Cycles | Latency (ns) | Throughput (div/µs) | Area × latency (LE·µs) | Throughput per LE (div/µs per kLE) |
+|---|---|---|---|---|---|---|---|
+| A1 Restoring (seq) | **118** | **215.89** | 33 | 152.9 | 6.54 | **18.0** | 55.4 |
+| A2 Non-restoring (seq) | 182 | 201.01 | 34 | 169.2 | 5.91 | 30.8 | 32.5 |
+| A3 Radix-4 (seq) | 263 | 164.72 | 18 | **109.3** | 9.15 | 28.7 | 34.8 |
+| A4 Combinational array | 2,116 | 7.22 | 2 | 277.2 | 7.22 | 586.6 | 3.4 |
+| A5 Pipelined array | 3,283 | 203.21 | 33 | 162.4 | **203.21** | 533.2 | **61.9** |
+| A6 Newton–Raphson | 6,449 | 9.15 | 14 | 1,530.4 | 0.65 | 9,870 | 0.10 |
+
+### 64-bit
+
+| Architecture | LEs | Fmax (MHz) | Cycles | Latency (ns) | Throughput (div/µs) | Area × latency (LE·µs) | Throughput per LE (div/µs per kLE) |
+|---|---|---|---|---|---|---|---|
+| A1 Restoring (seq) | **236** | **152.79** | 65 | 425.4 | 2.35 | **100.4** | 9.96 |
+| A2 Non-restoring (seq) | 343 | 147.23 | 66 | 448.3 | 2.23 | 153.8 | 6.50 |
+| A3 Radix-4 (seq) | 497 | 125.25 | 34 | **271.5** | 3.68 | 134.9 | 7.41 |
+| A4 Combinational array | est. ≈ 8,350 (did not compile) | est. ≈ 2.3 | 2 | est. ≈ 870 | est. ≈ 2.3 | est. ≈ 7,265 | est. ≈ 0.28 |
+| A5 Pipelined array | 13,052 | 141.30 | 65 | 460.0 | **141.30** | 6,004 | **10.83** |
+| A6 Newton–Raphson | 21,405 (96 %) | 4.68 | 16 | 3,419.6 | 0.29 | 73,197 | 0.014 |
+
+### 128-bit
+
+| Architecture | LEs | Fmax (MHz) | Cycles | Latency (ns) | Throughput (div/µs) | Area × latency (LE·µs) | Throughput per LE (div/µs per kLE) |
+|---|---|---|---|---|---|---|---|
+| A1 Restoring (seq) | **471** | **94.65** | 129 | 1,362.9 | 0.73 | **641.9** | **1.56** |
+| A2 Non-restoring (seq) | 664 | 92.73 | 130 | 1,401.9 | 0.71 | 930.9 | 1.07 |
+| A3 Radix-4 (seq) | 1,000 | 82.77 | 66 | **797.4** | **1.25** | 797.4 | 1.25 |
+| A4 Combinational array | does not fit (est. ≈ 33,100, 148 %) | est. ≈ 0.65 | 2 | est. ≈ 3,060 | – | – | – |
+| A5 Pipelined array | does not fit (66,049, 296 %) | – | 129 | – | – | – | – |
+| A6 Newton–Raphson | does not fit (est. ≈ 77,000, 345 %) | est. ≈ 2.4 | 18 | est. ≈ 7,600 | – | – | – |
+
+At 128 bits only the three sequential, digit-by-digit dividers fit the device. They use 2–4.5 % of its logic elements.
+
+### Latency across widths (ns)
+
+| Architecture | 8 | 16 | 32 | 64 | 128 |
+|---|---|---|---|---|---|
+| A1 Restoring | **26.2** | 67.7 | 152.9 | 425.4 | 1,362.9 |
+| A2 Non-restoring | 35.5 | 75.7 | 169.2 | 448.3 | 1,401.9 |
+| A3 Radix-4 | 28.3 | **51.4** | **109.3** | **271.5** | **797.4** |
+| A4 Combinational array | 37.6 | 101.3 | 277.2 | est. ≈ 870 | does not fit |
+| A5 Pipelined array | 36.1 | 75.1 | 162.4 | 460.0 | does not fit |
+| A6 Newton–Raphson | 291.8 | 685.9 | 1,530.4 | 3,419.6 | does not fit |
+
+Radix-4's speed-up over restoring grows with width: 0.93× at 8 bits, then 1.32×, 1.40×, 1.57× and 1.71× at 128 bits. Halving the cycle count matters more as the per-cycle overhead becomes a smaller share of each cycle.
+
+### Logic cost across widths (LEs)
+
+| Architecture | 8 | 16 | 32 | 64 | 128 | Growth |
+|---|---|---|---|---|---|---|
+| A1 Restoring | **35** | **60** | **118** | **236** | **471** | linear (≈ 3.7·W) |
+| A2 Non-restoring | 59 | 101 | 182 | 343 | 664 | linear (≈ 5.2·W) |
+| A3 Radix-4 | 89 | 152 | 263 | 497 | 1,000 | linear (≈ 7.8·W) |
+| A4 Combinational array | 145 | 545 | 2,116 | est. ≈ 8,350 | est. ≈ 33,100 | square-law (2·W²) |
+| A5 Pipelined array | 222 | 843 | 3,283 | 13,052 | 66,049 | square-law |
+| A6 Newton–Raphson | 773 | 2,100 | 6,449 | 21,405 | est. ≈ 77,000 | square-law (the multiplier) |
+
+### Rankings
+
+| Criterion | 8-bit | 16-bit | 32-bit | 64-bit | 128-bit |
+|---|---|---|---|---|---|
+| Lowest latency | A1 Restoring | A3 Radix-4 | A3 Radix-4 | A3 Radix-4 | A3 Radix-4 |
+| Lowest cost (LEs) | A1 Restoring | A1 Restoring | A1 Restoring | A1 Restoring | A1 Restoring |
+| Best area × latency | A1 Restoring | A1 Restoring | A1 Restoring | A1 Restoring | A1 Restoring |
+| Highest throughput | A5 Pipelined | A5 Pipelined | A5 Pipelined | A5 Pipelined | A3 Radix-4 |
+| Best throughput per LE | A5 Pipelined (A1 close) | A5 Pipelined (A1 close) | A5 Pipelined (A1 close) | A5 Pipelined (A1 close) | A1 Restoring |
+| Worst on every metric | A6 Newton–Raphson | A6 | A6 | A6 | – |
+
+### Recommendations
+
+**(i) For performance (latency): A3, sequential radix-4.**
+
+- Lowest latency at every width from 16 to 128 bits: 1.3–1.7× faster than restoring.
+- Costs only about 2.1–2.5× the restoring divider's logic, and fits easily at 128 bits (1,000 LEs, 4.5 %).
+- At 8 bits, restoring is 2 ns faster (26.2 against 28.3 ns) with less than half the logic. A configurable top could therefore select restoring at WIDTH = 8 and radix-4 above that.
+- If the requirement is **throughput** (a stream of divisions) rather than the latency of one division, the **A5 pipelined array** is the choice up to 64 bits: one result per clock at 141–249 MHz. Its cost is 30–55× the logic, almost all of it pipeline registers. Its latency per division is never better than restoring's.
+
+**(ii) For logic resources (cost): A1, sequential restoring.**
+
+- Smallest design at every width: 35 → 471 LEs, growing linearly at about 3.7 LEs per bit.
+- Highest Fmax at every width.
+- Best area × latency at every width, by 1.3–2.3× over the next design.
+- Essentially the same throughput per LE as the pipelined array, at a tiny fraction of its absolute size.
+
+**Not recommended on this FPGA:**
+
+- **A2 non-restoring:** larger and slower than restoring at every width (see lesson 1).
+- **A4 combinational array:** its delay grows with the square of the width, and it is beaten even by sequential designs at 8 bits.
+- **A6 Newton–Raphson:** its iterations are only as fast as the multiplier it uses (see lesson 5).
+
+### Lessons learned
+
+1. **The FPGA's carry chain sets the rules.** A logic element in arithmetic mode adds two bits plus a carry, and the dedicated carry chain costs about 54–64 ps per bit. Any operand selection in front of the adder needs its own LUT level. That is why non-restoring division loses its textbook advantage here. It saves the restore multiplexer, but adds an add/subtract selection in front of the adder plus a final correction step. Restoring's selection comes after the adder, where it packs into the same logic elements.
+2. **Fewer cycles beat a faster clock once the width is large.** Radix-4 has the lowest Fmax of the three sequential designs, yet the lowest latency from 16 bits up. Its extra LUT level per cycle (the 3-way comparison and quotient-digit selection) costs a roughly fixed amount. Its halved cycle count saves an amount that grows with width.
+3. **Unrolling doesn't reduce latency on an FPGA.** The combinational array carries a borrow through W rows of W-bit subtractors. Its delay grows with the square of the width, T ≈ W·(1.7 + 0.08·W) ns, so a single-cycle array is slower than iterating one row per clock. It also grows with the square of the width in area (exactly 2·W² LEs of array logic), and the 64-bit version would not finish compiling.
+4. **Pipelining buys throughput, not latency.** The pipelined array takes the same W + 1 cycles as restoring, with a slightly slower stage. So it can never beat restoring's latency, only its throughput. Its 95 % register share also exhausts the device at 128 bits (49,409 registers).
+5. **An algorithm's advantage depends on its building blocks.** Newton–Raphson's logarithmic cycle count (2·log₂W + 4) is real. But each cycle goes through a ripple-adder multiplier whose delay grows with WIDTH (about 3.3 ns per bit), and whose size grows with its square. It needs a fast multiplier (Wallace tree, pipelined, or hard DSP blocks) to compete.
+6. **Synthesis settings matter.**
+   - `AUTO_SHIFT_REGISTER_RECOGNITION OFF` was needed so that pipeline registers stayed in logic elements instead of being moved into M9K RAM.
+   - One-hot state-machine re-encoding (+4 registers in A6) and removal of constant registers (`d2` in A3) explain the differences between the register counts in the code and in the reports.
+   - Coding style counts as well: the first non-restoring version (three adders) used 72 LEs at 241.25 MHz. The rewrite with one shared adder used 59 LEs at 282.09 MHz.   
