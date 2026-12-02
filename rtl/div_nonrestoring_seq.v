@@ -19,8 +19,8 @@ module div_nonrestoring_seq #(
     reg  [CW-1:0]    cnt;
     reg              fix;                         // 1 = correction cycle
 
-    wire [RW-1:0] dx     = {2'b00, d_r};         // Extending teh divisor
-    wire [RW-1:0] rem_sh = {rem[RW-2:0], nq[WIDTH-1]};  // Shifting the partial remainder
+    wire [RW-1:0] dx     = {2'b00, d_r};         // Extending the divisor
+    wire [RW-1:0] rem_sh = {rem[RW-2:0], nq[WIDTH-1]};  // Shifting the partial remainder left
     wire          neg    = rem[RW-1];
     // subtract when positive, add when negative
     wire [RW-1:0] rem_nx = neg ? (rem_sh + dx) : (rem_sh - dx);
