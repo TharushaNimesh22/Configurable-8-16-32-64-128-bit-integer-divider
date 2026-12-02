@@ -1,3 +1,4 @@
+
 module div_nonrestoring_seq #(
     parameter WIDTH = 8
 )(
@@ -19,11 +20,15 @@ module div_nonrestoring_seq #(
     reg  [CW-1:0]    cnt;
     reg              fix;                         // 1 = correction cycle
 
-    wire [RW-1:0] dx     = {2'b00, d_r};         // Extending the divisor
-    wire [RW-1:0] rem_sh = {rem[RW-2:0], nq[WIDTH-1]};  // Shifting the partial remainder left
+    wire [RW-1:0] dx     = {2'b00, d_r};
+    wire [RW-1:0] rem_sh = {rem[RW-2:0], nq[WIDTH-1]};
     wire          neg    = rem[RW-1];
-    // subtract when positive, add when negative
-    wire [RW-1:0] rem_nx = neg ? (rem_sh + dx) : (rem_sh - dx);
+
+    // the single add/subtract unit 
+    wire [RW-1:0] op_a = fix ? rem : rem_sh;
+    wire [RW-1:0] op_b = neg ? dx : (fix ? {RW{1'b0}} : ~dx);
+    wire          cin  = ~fix & ~neg;
+    wire [RW-1:0] sum  = op_a + op_b + cin;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -31,19 +36,20 @@ module div_nonrestoring_seq #(
             busy <= 1'b0; done <= 1'b0;
         end else begin
             done <= 1'b0;
-            if (start && !busy) begin   // Start new division operation
+            if (start && !busy) begin
                 rem <= 0; nq <= n; d_r <= d; cnt <= 0; fix <= 1'b0;
                 busy <= 1'b1;
-            end else if (busy && !fix) begin
-                rem <= rem_nx;
-                nq  <= {nq[WIDTH-2:0], ~rem_nx[RW-1]};
-                cnt <= cnt + 1'b1;
-                if (cnt == WIDTH-1) fix <= 1'b1;
-            end else if (busy && fix) begin
-                if (neg) rem <= rem + dx;         // final remainder correction
-                fix  <= 1'b0;
-                busy <= 1'b0;
-                done <= 1'b1;
+            end else if (busy) begin
+                rem <= sum;
+                if (!fix) begin
+                    nq  <= {nq[WIDTH-2:0], ~sum[RW-1]};
+                    cnt <= cnt + 1'b1;
+                    if (cnt == WIDTH-1) fix <= 1'b1;
+                end else begin
+                    fix  <= 1'b0;
+                    busy <= 1'b0;
+                    done <= 1'b1;
+                end
             end
         end
     end
