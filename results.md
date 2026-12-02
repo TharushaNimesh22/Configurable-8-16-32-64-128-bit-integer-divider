@@ -2705,7 +2705,7 @@ Radix-4's speed-up over restoring grows with width: 0.93× at 8 bits, then 1.32�
 | Best throughput per LE | A5 Pipelined (A1 close) | A5 Pipelined (A1 close) | A5 Pipelined (A1 close) | A5 Pipelined (A1 close) | A1 Restoring |
 | Worst on every metric | A6 Newton–Raphson | A6 | A6 | A6 | – |
 
-### Recommendations
+### Final Architecture Selection
 
 **(i) For performance (latency): A3, sequential radix-4.**
 
